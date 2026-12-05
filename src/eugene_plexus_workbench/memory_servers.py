@@ -49,7 +49,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import TextContent
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import config, memory, memory_api, memory_suggest, memory_write, projects
+from . import config, egress_guard, memory, memory_api, memory_suggest, memory_write, projects
 from .answers import answer_text
 from .store import Chat, Message, Person, Store
 
@@ -98,10 +98,10 @@ RETRY_SECONDS = (60.0, 300.0, 1800.0, 3600.0)
 GIVE_UP_SECONDS = 86_400.0
 MAX_URL = 2000
 MAX_RESPONSE = 2 * 1024 * 1024
-#: Eugene's own components' ports (agent, gateway, drivers, library, control; and the +200 set a
-#: container install uses): refused on any private address under `outside`, since this host's
-#: own addresses cannot all be known from inside it (a container sees none of the host's).
-EUGENE_PORTS = frozenset({8079, 8080, 8081, 8082, 8083, 8279, 8280, 8281, 8282, 8283})
+#: Eugene's own components' ports (agent, gateway, drivers, library, control,
+#: tool-driver, and the +200 set a container install uses): refused on any
+#: private address under `outside`, sourced from the shared `egress_guard`.
+EUGENE_PORTS = egress_guard.EUGENE_DEFAULT_PORTS
 #: How long this host's addresses are trusted before they are read again.
 OWN_SECONDS = 300.0
 
@@ -162,16 +162,18 @@ def refused_address(
     if mode == "any":
         return None
     try:
-        ip = _plain(ipaddress.ip_address(ip_text.split("%", 1)[0]))
+        raw_ip = ipaddress.ip_address(ip_text.split("%", 1)[0])
+        ip = _plain(raw_ip)
     except ValueError:
         return "The memory server's address is not an IP address Workbench can check."
-    if ip.is_loopback or ip.is_unspecified:
+    kind, words = egress_guard.classify(raw_ip)
+    if kind == egress_guard.LOOPBACK or ip.is_loopback or ip.is_unspecified:
         return "A memory server on this machine's own loopback address is not allowed here."
-    if ip.is_link_local or ip.is_multicast or ip.is_reserved:
-        return "A memory server at a link-local, multicast or reserved address is not allowed."
+    if kind == egress_guard.NEVER:
+        return f"A memory server at {raw_ip} ({words}) is not allowed."
     if str(ip) in {str(_plain(ipaddress.ip_address(a))) for a in own}:
         return "A memory server on the machine Workbench runs on is not allowed here."
-    if port in EUGENE_PORTS and ip.is_private:
+    if port in EUGENE_PORTS and kind == egress_guard.NETWORK:
         return "That port is one of Eugene's own components, not a memory server."
     return None
 
