@@ -321,6 +321,13 @@ try {
   );
   if (browserName !== "chromium") {
     step("a begun tool preview is cleared on reload");
+    // Wait for the saved revision 2 preview behind the dialog to finish settling
+    // before intercepting runtime.js, so its marker cannot stay stuck across reload.
+    await toolPage.waitForFunction(
+      () =>
+        JSON.parse(window.localStorage.getItem("workbench.previews.unfinished") ?? "[]").length ===
+        0,
+    );
     // Give the saved edit a frame that cannot say ready. Its early marker
     // must be cleared by pagehide, even though React does not unmount on reload.
     const silentRuntime = (route) => route.fulfill({ contentType: "text/javascript", body: "" });
