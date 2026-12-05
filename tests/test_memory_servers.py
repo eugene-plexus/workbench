@@ -169,6 +169,9 @@ def test_the_address_rule_refuses_this_host_loopback_and_link_local_unless_any()
     # Eugene's own components' ports, on any private address (a container cannot see every
     # address of its host).
     assert "Eugene's own" in (ms.refused_address("192.168.1.30", "outside", own, 8080) or "")
+    assert "Eugene's own" in (ms.refused_address("192.168.1.30", "outside", own, 8190) or "")
+    assert ms.refused_address("100.100.100.200", "outside", own) is not None
+    assert ms.refused_address("fd00:ec2::254", "outside", own) is not None
     assert ms.refused_address("192.168.1.30", "outside", own, 8888) is None
     assert ms.refused_address("8.8.8.8", "outside", own, 8080) is None
     assert ms.refused_address("203.0.113.9", "outside", own) is None

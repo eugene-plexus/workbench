@@ -8,6 +8,9 @@
     },
     "src/eugene_plexus_workbench/_build.py": {
       "sha256": "291d6e51414837e02dc776428d9952f1b181440c7f3b2a20ce88f0f6fcdbeb53"
+    },
+    "src/eugene_plexus_workbench/egress_guard.py": {
+      "sha256": "a304cbcc03244e775d222c98bf465b18095eb113bd5580c2768294efded399ab"
     }
   }
 }
