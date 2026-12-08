@@ -932,6 +932,24 @@ def client_setups(address: str, token: str) -> dict[str, str]:
             f'url = "{address}"\n'
             f'http_headers = {{ Authorization = "Bearer {token}" }}\n'
         ),
+        # Antigravity requires `serverUrl` for Streamable HTTP MCP servers and ignores `url`
+        # or `httpUrl` (antigravity.google/docs/mcp.md).
+        "antigravity": json.dumps(
+            {
+                "mcpServers": {
+                    "workbench": {
+                        "serverUrl": address,
+                        "headers": {"Authorization": f"Bearer {token}"},
+                    }
+                }
+            },
+            indent=2,
+        ),
+        # Gemini CLI uses `--transport http` (written as `httpUrl` in ~/.gemini/settings.json);
+        # it reserves `url` for SSE.
+        "geminiCli": (
+            f'gemini mcp add --transport http --scope user --header "{header}" workbench {address}'
+        ),
         "json": json.dumps(
             {
                 "mcpServers": {

@@ -7,6 +7,7 @@ as Claude Code would send them; Eugene's sign-in and the gateway are the suite's
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 import tomllib
@@ -96,6 +97,18 @@ def test_a_connection_reads_its_persons_notes_and_never_anothers(world: World) -
         "url": made["address"],
         "http_headers": {"Authorization": f"Bearer {made['token']}"},
     }
+    # Antigravity requires `serverUrl` (not `url` or `httpUrl`) in mcp_config.json.
+    antigravity = json.loads(made["setups"]["antigravity"])["mcpServers"]["workbench"]
+    assert antigravity == {
+        "serverUrl": made["address"],
+        "headers": {"Authorization": f"Bearer {made['token']}"},
+    }
+    assert "url" not in antigravity
+    # Gemini CLI uses `--transport http` (writing `httpUrl`, not SSE `url`).
+    assert made["setups"]["geminiCli"] == (
+        f'gemini mcp add --transport http --scope user --header "Authorization: Bearer {made["token"]}" '
+        f"workbench {made['address']}"
+    )
     assert tool_names(world, made["token"]) == ["search_notes", "read_note"]
 
     found = call(world, made["token"], "search_notes", query="metric units")

@@ -69,6 +69,8 @@ test("making one shows the token once, with the address, and says where the text
       setups: {
         claudeCode: "claude mcp add ... wbc_secret",
         codex: "[mcp_servers.workbench]",
+        antigravity: '{"mcpServers":{"workbench":{"serverUrl":"http://192.168.1.5:8190/mcp"}}}',
+        geminiCli: 'gemini mcp add --transport http --scope user --header "Authorization: Bearer wbc_secret" workbench http://192.168.1.5:8190/mcp',
         json: "{}",
       },
     };
@@ -86,6 +88,10 @@ test("making one shows the token once, with the address, and says where the text
   const token = await screen.findByTestId("memory-connection-token");
   expect(screen.getByTestId("memory-connection-token-value")).toHaveValue("wbc_secret");
   expect(within(token).getByText(page.address)).toBeInTheDocument();
+  expect(within(token).getByText("Antigravity")).toBeInTheDocument();
+  expect(within(token).getByText(/"serverUrl":"http:\/\/192\.168\.1\.5:8190\/mcp"/)).toBeInTheDocument();
+  expect(within(token).getByText("Gemini CLI")).toBeInTheDocument();
+  expect(within(token).getByText(/gemini mcp add --transport http/)).toBeInTheDocument();
   fireEvent.click(screen.getByTestId("memory-connection-done"));
   await waitFor(() => expect(screen.queryByTestId("memory-connection-token")).toBeNull());
   expect(screen.queryByDisplayValue("wbc_secret")).toBeNull();
