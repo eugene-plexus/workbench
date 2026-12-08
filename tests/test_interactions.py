@@ -312,6 +312,19 @@ def test_authorization_is_checked_after_wait_before_effect(setup: Any, change: s
         # Force the renewal. CI once renewed the lease in this window and the
         # action dispatched (candidate-workbench, specs run 40097628340).
         assert ada.get("/api/chats").status_code == 200
+        with sqlite3.connect(world.data / DATABASE) as db:
+            lease_ends = db.execute(
+                "SELECT access_expires_at FROM sessions WHERE sub='p-ada'"
+            ).fetchone()[0]
+        assert lease_ends > time.time() - 1, "the renewal did not happen"
+        # The claim reads the same clock. A Windows runner's time.time() moves in
+        # 15.6 ms steps, so 1 ms after the renewal is not yet later than it: the
+        # claim could still find a lease with time left (workbench#28). Wait until
+        # the renewed lease is over, as the claim will see it.
+        deadline = time.perf_counter() + 5
+        while time.time() <= lease_ends and time.perf_counter() < deadline:
+            time.sleep(0.005)
+        assert time.time() > lease_ends, "the renewed lease never ended"
     else:
         ref.denied = True
     ref.hold_authorization = False

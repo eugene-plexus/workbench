@@ -50,7 +50,13 @@ interface Made {
   connection: Connection;
   token: string;
   address: string;
-  setups: { claudeCode: string; codex: string; json: string };
+  setups: {
+    claudeCode: string;
+    codex: string;
+    antigravity?: string;
+    geminiCli?: string;
+    json: string;
+  };
 }
 
 const RIGHT_WORDS: [keyof ConnectionRights, string][] = [
@@ -125,9 +131,10 @@ export function Connections() {
         Connections to other apps
       </h2>
       <p className="help">
-        Let an app such as Claude Code, Codex or Open WebUI read your notes and search your
-        documents through Workbench. A connection reads only yours, does only what you choose, and
-        works while you are signed in to Workbench on any device. To stop one, revoke it.
+        Let an app such as Claude Code, Codex, Antigravity, Gemini CLI or Open WebUI read your notes
+        and search your documents through Workbench. A connection reads only yours, does only what
+        you choose, and works while you are signed in to Workbench on any device. To stop one,
+        revoke it.
       </p>
       {!data.enabled && (
         <p data-testid="memory-connections-off" className="notice">
@@ -466,6 +473,48 @@ function Token({ made, onDone }: { made: Made; onDone: () => void }) {
           </button>
         </div>
       </div>
+      {made.setups.antigravity && (
+        <div className="field">
+          <span className="field-label">Antigravity</span>
+          <p className="help">
+            Add this to <code>~/.gemini/config/mcp_config.json</code> (or{" "}
+            <code>.agents/mcp_config.json</code> in a workspace; in the IDE choose{" "}
+            <strong>… → MCP Servers → Manage MCP Servers → View raw config</strong>). Antigravity
+            requires <code>serverUrl</code> rather than <code>url</code>.
+          </p>
+          <pre className="wrap-anywhere whitespace-pre-wrap">{made.setups.antigravity}</pre>
+          <div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void copy(made.setups.antigravity!, "Antigravity settings")}
+            >
+              <Copy size={14} aria-hidden />
+              Copy the Antigravity settings
+            </button>
+          </div>
+        </div>
+      )}
+      {made.setups.geminiCli && (
+        <div className="field">
+          <span className="field-label">Gemini CLI</span>
+          <p className="help">
+            Run this in a terminal. It writes <code>httpUrl</code> to{" "}
+            <code>~/.gemini/settings.json</code> (Gemini CLI reserves <code>url</code> for SSE).
+          </p>
+          <pre className="wrap-anywhere whitespace-pre-wrap">{made.setups.geminiCli}</pre>
+          <div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void copy(made.setups.geminiCli!, "Gemini CLI command")}
+            >
+              <Copy size={14} aria-hidden />
+              Copy the Gemini CLI command
+            </button>
+          </div>
+        </div>
+      )}
       <div className="field">
         <span className="field-label">Apps that read an MCP settings file</span>
         <pre className="wrap-anywhere whitespace-pre-wrap">{made.setups.json}</pre>
