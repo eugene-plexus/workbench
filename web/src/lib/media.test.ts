@@ -5,10 +5,13 @@ import {
   heardWords,
   type ImageModel,
   imageBody,
+  localForm,
+  localSettings,
   maxImages,
   mediaFromPath,
   type MediaItem,
   offer,
+  progressWords,
   referenceRange,
   sizeWords,
   type SpeechModel,
@@ -190,4 +193,34 @@ it("shows a voice by its name, with the id only where two share a name", () => {
   expect(
     voiceLabel({ voices: ["af_heart"], voiceNames: {} } as unknown as SpeechModel, "af_heart"),
   ).toBe("af_heart");
+});
+
+it("sends only the local settings typed, as numbers, and gets them back for editing", () => {
+  const typed = {
+    negativePrompt: "  blurry ",
+    steps: "8",
+    cfg: "2.5",
+    seed: "-1",
+    sampler: "",
+    scheduler: "karras",
+    strength: "",
+  };
+  expect(localSettings(typed)).toEqual({
+    negativePrompt: "blurry",
+    steps: 8,
+    cfg: 2.5,
+    seed: -1,
+    scheduler: "karras",
+  });
+  // A step count that is not whole is not sent: the server would refuse it.
+  expect(localSettings({ ...typed, steps: "2.5", negativePrompt: "" })?.steps).toBeUndefined();
+  expect(localSettings(localForm(undefined))).toBeUndefined();
+  expect(localForm({ steps: 8, seed: 7 })).toMatchObject({ steps: "8", seed: "7", cfg: "" });
+  expect(fieldOf("x_eugene_plexus.image.sampler")).toBe("local");
+});
+
+it("says the engine's progress in a few words", () => {
+  expect(progressWords({ stage: "sampling", step: 3, steps: 20 })).toBe("Sampling: step 3 of 20");
+  expect(progressWords({ stage: "vae_decode" })).toBe("Vae decode");
+  expect(progressWords({ stage: "queued", queue_position: 2 })).toBe("Waiting: 2 ahead");
 });

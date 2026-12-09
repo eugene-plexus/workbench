@@ -22,10 +22,14 @@ import {
   type Door,
   type Doors,
   type ImageModel,
+  type ImageProgress,
+  type LocalImageForm,
+  type LocalImageOptions,
   type MediaEvent,
   type MediaDraft,
   type MediaFile,
   type MediaItem,
+  EMPTY_LOCAL,
   SHAPES,
   SIZE_PATTERN,
   billedWords,
@@ -34,8 +38,10 @@ import {
   fieldOf,
   heardWords,
   imageBody,
+  localForm,
   maxImages,
   offer,
+  progressWords,
   referenceRange,
   rememberModel,
   rememberedModel,
@@ -97,6 +103,8 @@ export function Media({
   const [actionError, setActionError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [addReference, setAddReference] = useState<MediaFile | null>(null);
+  // Row 67a-3: a running local image's progress and latest preview, by its id.
+  const [live, setLive] = useState<Record<string, Live>>({});
   const [confirmEmpty, setConfirmEmpty] = useState(false);
   // Which read a "Try again" is waiting on, so it is pressed once.
   const [retrying, setRetrying] = useState<"doors" | "bin" | null>(null);
@@ -147,7 +155,26 @@ export function Media({
       "/api/media/events",
       (event) => {
         if (event.type === "reload") void loadList();
+        if (event.type === "progress") {
+          const { id, progress, preview } = event;
+          setLive((shown) => ({
+            ...shown,
+            [id]: {
+              progress: progress ?? shown[id]?.progress,
+              preview: preview ?? shown[id]?.preview,
+            },
+          }));
+          return;
+        }
         if (event.type !== "media" || event.item.door !== door) return;
+        if (event.item.status !== "running") {
+          setLive((shown) => {
+            if (!(event.item.id in shown)) return shown;
+            const rest = { ...shown };
+            delete rest[event.item.id];
+            return rest;
+          });
+        }
         setItems((shown) => {
           const rest = shown.filter((i) => i.id !== event.item.id);
           return [event.item, ...rest].sort((a, b) => b.createdAt - a.createdAt);
@@ -457,6 +484,7 @@ export function Media({
                 <MediaCard
                   key={item.id}
                   item={item}
+                  live={item.status === "running" ? live[item.id] : undefined}
                   focused={item.id === focus}
                   readOnly={readOnly}
                   onDelete={() => void remove(item)}
@@ -556,6 +584,14 @@ interface FormState {
   background: string;
   outputFormat: string;
   references: MediaFile[];
+  /** A local model's own settings (row 67a-3): empty boxes are its defaults. */
+  local: LocalImageForm;
+}
+
+/** What a running local image has said so far (row 67a-3). */
+interface Live {
+  progress?: ImageProgress;
+  preview?: string;
 }
 
 /** The words a refusal's field goes by on the Images screen, so the alert can begin with them. */
@@ -567,6 +603,7 @@ const IMAGE_FIELDS: Record<string, string> = {
   background: "Background",
   outputFormat: "Format",
   references: "Reference images",
+  local: "Settings for this model",
 };
 
 function ImageForm({
@@ -600,6 +637,7 @@ function ImageForm({
     background: "",
     outputFormat: "",
     references: [],
+    local: EMPTY_LOCAL,
   }));
   const [problem, setProblem] = useState<{ message: string; field: string | null } | null>(null);
   const [sending, setSending] = useState(false);
@@ -626,6 +664,7 @@ function ImageForm({
       references: (asked.references ?? [])
         .map((id) => files.find((f) => f.id === id))
         .filter((f): f is MediaFile => f !== undefined),
+      local: localForm(asked.local),
     }));
     setProblem(draft.message ? { message: draft.message, field: draft.field } : null);
     // Only a new draft fills the form; the bin changing does not.
@@ -675,6 +714,9 @@ function ImageForm({
           background: form.background,
           outputFormat: form.outputFormat,
           references: form.references.map((r) => r.id),
+          // A cloud model has no local settings; a local one that streams shows progress.
+          local: model.local ? form.local : undefined,
+          progress: Boolean(model.local?.progress && model.streaming),
         }),
       );
       onMade(made);
@@ -823,6 +865,16 @@ function ImageForm({
           />
         </div>
       )}
+      {model?.local && (
+        <LocalSettings
+          options={model.local}
+          value={form.local}
+          references={form.references.length > 0}
+          marked={named("local")}
+          mark={invalid("local")}
+          onChange={(local) => set({ local: { ...form.local, ...local } })}
+        />
+      )}
       {model && most > 0 && (
         <div
           role="group"
@@ -914,6 +966,230 @@ function ImageForm({
 }
 
 type Mark = { "aria-invalid": true | undefined; "aria-describedby": string | undefined };
+
+/** Row 67a-3: an expert's settings for a local model, closed by default; the
+ * engine's own defaults show as placeholders, and an empty box keeps them. */
+function LocalSettings({
+  options,
+  value,
+  references,
+  marked,
+  mark,
+  onChange,
+}: {
+  options: LocalImageOptions;
+  value: LocalImageForm;
+  references: boolean;
+  marked: boolean;
+  mark: Mark;
+  onChange: (value: Partial<LocalImageForm>) => void;
+}) {
+  const id = useId();
+  const changed = Object.values(value).some((v) => v.trim() !== "");
+  const d = options.defaults;
+  const said = (v: number | string | null) => (v === null || v === "" ? "" : `${v}`);
+  const box = "control" + (marked ? " border-error-line border-2" : "");
+  return (
+    <details
+      open={marked || changed || undefined}
+      className="rounded-plexus border border-line p-3"
+      data-testid="local-settings"
+    >
+      <summary className="field-label cursor-pointer">Settings for this model</summary>
+      <div className="mt-3 flex flex-col gap-4">
+        <p className="help">Leave a box empty to use the engine&apos;s default.</p>
+        <div className="field">
+          <label htmlFor={`${id}-negative`} className="field-label">
+            Leave out of the image
+          </label>
+          <textarea
+            id={`${id}-negative`}
+            rows={2}
+            placeholder={said(d.negativePrompt)}
+            value={value.negativePrompt}
+            onChange={(e) => onChange({ negativePrompt: e.target.value })}
+            className={box}
+            {...mark}
+          />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <NumberBox
+            id={`${id}-steps`}
+            label="Steps"
+            min={1}
+            max={500}
+            step={1}
+            placeholder={said(d.steps)}
+            value={value.steps}
+            className={box}
+            mark={mark}
+            onChange={(steps) => onChange({ steps })}
+          />
+          <NumberBox
+            id={`${id}-cfg`}
+            label="Guidance"
+            min={0}
+            max={100}
+            step={0.1}
+            placeholder={said(d.cfg)}
+            value={value.cfg}
+            className={box}
+            mark={mark}
+            onChange={(cfg) => onChange({ cfg })}
+          />
+          <NumberBox
+            id={`${id}-seed`}
+            label="Seed"
+            min={-1}
+            max={4294967295}
+            step={1}
+            placeholder="Random"
+            value={value.seed}
+            className={box}
+            mark={mark}
+            onChange={(seed) => onChange({ seed })}
+          />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NameBox
+            id={`${id}-sampler`}
+            label="Sampler"
+            names={options.samplers}
+            fallback={d.sampler}
+            value={value.sampler}
+            className={box}
+            mark={mark}
+            onChange={(sampler) => onChange({ sampler })}
+          />
+          <NameBox
+            id={`${id}-scheduler`}
+            label="Scheduler"
+            names={options.schedulers}
+            fallback={d.scheduler}
+            value={value.scheduler}
+            className={box}
+            mark={mark}
+            onChange={(scheduler) => onChange({ scheduler })}
+          />
+        </div>
+        {references && (
+          <NumberBox
+            id={`${id}-strength`}
+            label="How much to change the reference (0 to 1)"
+            min={0}
+            max={1}
+            step={0.05}
+            placeholder={said(d.strength)}
+            value={value.strength}
+            className={box}
+            mark={mark}
+            onChange={(strength) => onChange({ strength })}
+          />
+        )}
+      </div>
+    </details>
+  );
+}
+
+function NumberBox({
+  id,
+  label,
+  min,
+  max,
+  step,
+  placeholder,
+  value,
+  className,
+  mark,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  placeholder: string;
+  value: string;
+  className: string;
+  mark: Mark;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id} className="field-label">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        min={min}
+        max={max}
+        step={step}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${className} w-full`}
+        {...mark}
+      />
+    </div>
+  );
+}
+
+/** A sampler or scheduler: a list of the engine's names, or a free box when it
+ * did not list them. The first entry is the engine's default. */
+function NameBox({
+  id,
+  label,
+  names,
+  fallback,
+  value,
+  className,
+  mark,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  names: string[] | null;
+  fallback: string | null;
+  value: string;
+  className: string;
+  mark: Mark;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id} className="field-label">
+        {label}
+      </label>
+      {names && names.length > 0 ? (
+        <select
+          id={id}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={className}
+          {...mark}
+        >
+          <option value="">{fallback ? `Engine default (${fallback})` : "Engine default"}</option>
+          {names.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          id={id}
+          placeholder={fallback ?? ""}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={className}
+          {...mark}
+        />
+      )}
+    </div>
+  );
+}
 
 function Count({
   model,
@@ -1015,6 +1291,7 @@ function Choice({
 
 function MediaCard({
   item,
+  live,
   focused,
   readOnly,
   onDelete,
@@ -1026,6 +1303,7 @@ function MediaCard({
   onTextToChat,
 }: {
   item: MediaItem;
+  live?: Live;
   focused: boolean;
   readOnly: boolean;
   onDelete: () => void;
@@ -1112,6 +1390,32 @@ function MediaCard({
             );
           })}
         </ul>
+      )}
+      {live && (
+        <div className="flex flex-col gap-2" data-testid="image-progress">
+          {live.preview && (
+            <img
+              src={live.preview}
+              alt="A preview while the image is made"
+              className="max-h-64 w-fit max-w-full rounded-plexus border border-line"
+            />
+          )}
+          {live.progress && (
+            <>
+              <p role="status" className="text-sm text-muted">
+                {progressWords(live.progress)}
+              </p>
+              {live.progress.step != null && live.progress.steps ? (
+                <progress
+                  aria-label="Progress"
+                  max={live.progress.steps}
+                  value={live.progress.step}
+                  className="w-full max-w-sm"
+                />
+              ) : null}
+            </>
+          )}
+        </div>
       )}
       {item.text != null && item.text !== "" && (
         <div className="flex flex-col gap-2 rounded-plexus border border-line bg-soft p-3">

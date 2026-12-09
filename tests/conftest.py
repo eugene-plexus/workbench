@@ -208,6 +208,46 @@ IMAGE_MODELS: list[dict[str, Any]] = [
     },
 ]
 
+#: A local image model served by sd.cpp as the gateway lists it since row 67a-3:
+#: its engine's defaults, samplers and schedulers, and progress while it works.
+LOCAL_IMAGE_MODEL: dict[str, Any] = {
+    "id": "sd-turbo",
+    "object": "model",
+    "owned_by": "eugene-plexus",
+    "x_eugene_plexus": {
+        "drivers": ["sd-cpp"],
+        "surfaces": ["image"],
+        "locality": "local",
+        "ready_backends": 1,
+        "image_edits": True,
+        "image_max_images": 4,
+        "image_qualities": [],
+        "image_backgrounds": [],
+        "image_output_formats": ["png", "jpeg"],
+        "image_min_references": 0,
+        "image_max_references": 1,
+        "image_streaming": True,
+        "image_local": {
+            "defaults": {
+                "negative_prompt": "",
+                "steps": 4,
+                "cfg": 1.0,
+                "sampler": "euler_a",
+                "scheduler": "discrete",
+                "strength": 0.75,
+                "width": 512,
+                "height": 512,
+            },
+            "samplers": ["euler", "euler_a", "dpm++2m"],
+            "schedulers": ["discrete", "karras"],
+            "loras": True,
+            "progress": True,
+            "max_width": 2048,
+            "max_height": 2048,
+        },
+    },
+}
+
 
 def wav(seconds: float, rate: int = 8000) -> bytes:
     """A real WAV of silence this long."""
@@ -791,6 +831,8 @@ class FakeGateway:
     image_delay: float = 0.0
     #: A refusal to answer every image request with: (status, message, param).
     image_refusal: tuple[int, str, str | None] | None = None
+    #: A streamed image answer that fails after its progress, with these words.
+    image_stream_failure: str | None = None
     #: Every speech request (JSON), and every transcription: (door, fields, file).
     speech_requests: list[dict[str, Any]] = field(default_factory=list)
     transcriptions: list[tuple[str, dict[str, Any], tuple[str, bytes, str]]] = field(
@@ -907,6 +949,61 @@ class FakeGateway:
             r["body"] for r in self.rerank_requests if r["body"]["query"] == sorting.PROBE_QUESTION
         ]
 
+    async def _image_frames(
+        self, body: dict[str, Any], door: str, picture: str
+    ) -> AsyncIterator[bytes]:
+        """A streamed image answer as the gateway sends it (row 67a-3): its
+        progress events when asked, one partial render, then the images."""
+        prefix = "image_edit" if door == "edits" else "image_generation"
+        local = (body.get("x_eugene_plexus") or {}).get("image") or {}
+        steps = local.get("steps") or 4
+
+        def frame(payload: dict[str, Any]) -> bytes:
+            return f"event: {payload['type']}\ndata: {json.dumps(payload)}\n\n".encode()
+
+        if local.get("progress"):
+            for step in range(1, steps + 1):
+                yield frame(
+                    {
+                        "type": "x_eugene_plexus.progress",
+                        "created_at": 1,
+                        "x_eugene_plexus": {
+                            "progress": {"stage": "sampling", "step": step, "steps": steps}
+                        },
+                    }
+                )
+        if self.image_stream_failure is not None:
+            failure = {"message": self.image_stream_failure, "type": "upstream_error"}
+            yield frame({"type": "error", "error": failure})
+            return
+        if body.get("partial_images"):
+            yield frame(
+                {"type": f"{prefix}.partial_image", "b64_json": picture, "partial_image_index": 0}
+            )
+        count = body.get("n") or 1
+        for index in range(count):
+            last = index == count - 1
+            yield frame(
+                {
+                    "type": f"{prefix}.completed",
+                    "b64_json": picture,
+                    **(
+                        {
+                            "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+                            "x_eugene_plexus": {
+                                "driver": "sd-cpp",
+                                "backend": "openai_compat_http",
+                                "latency_ms": 900,
+                                "attempts": 1,
+                                "tier": 1,
+                            },
+                        }
+                        if last
+                        else {}
+                    ),
+                }
+            )
+
     def app(self) -> FastAPI:
         app = FastAPI()
 
@@ -978,6 +1075,12 @@ class FakeGateway:
                     status_code=code,
                 )
             picture = base64.b64encode(self.image_answer or png(3, 2)).decode()
+            if body.get("stream"):
+                return StreamingResponse(
+                    self._image_frames(body, door, picture),
+                    media_type="text/event-stream",
+                    headers={"x-request-id": f"req-{len(self.image_requests)}"},
+                )
             return JSONResponse(
                 {
                     "created": 1,

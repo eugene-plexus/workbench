@@ -359,7 +359,10 @@ class MediaJobs:
                 ]
 
             body = {**body, "images": await asyncio.to_thread(read)}
-        answer, request_id = await self._hub.images(body, edit=bool(references))
+        if body.get("stream"):
+            answer, request_id = await self._streamed_images(row, body, edit=bool(references))
+        else:
+            answer, request_id = await self._hub.images(body, edit=bool(references))
         routing = answer.get("x_eugene_plexus") or {}
         row.served = {
             **{k: routing.get(k) for k in _SERVED if k in routing},
@@ -414,6 +417,44 @@ class MediaJobs:
             "sizes": [f"{r.width}x{r.height}" if r.width else None for r in records],
             "usage": answer.get("usage"),
         }
+
+    async def _streamed_images(
+        self, row: MediaRow, body: dict[str, Any], *, edit: bool
+    ) -> tuple[dict[str, Any], str | None]:
+        """Row 67a-3: a streamed image request. The engine's progress and
+        its previews go to the person's tabs as they come; the images are
+        gathered into the answer the plain request would have given."""
+        data: list[dict[str, Any]] = []
+        answer: dict[str, Any] = {}
+        request_id: str | None = None
+        async for event, said in self._hub.images_stream(body, edit=edit):
+            request_id = said
+            kind = str(event.get("type") or "")
+            if kind == "x_eugene_plexus.progress":
+                progress = (event.get("x_eugene_plexus") or {}).get("progress")
+                if isinstance(progress, dict):
+                    self.publish(
+                        row.owner, {"type": "progress", "id": row.id, "progress": progress}
+                    )
+            elif kind.endswith(".partial_image"):
+                raw = event.get("b64_json")
+                media_type = (
+                    files.sniff_image(base64.b64decode(raw)) if isinstance(raw, str) else None
+                )
+                if media_type is not None:
+                    preview = f"data:{media_type};base64,{raw}"
+                    self.publish(row.owner, {"type": "progress", "id": row.id, "preview": preview})
+            elif kind.endswith(".completed"):
+                data.append({"b64_json": event.get("b64_json")})
+                for key in ("usage", "x_eugene_plexus"):
+                    if event.get(key) is not None:
+                        answer[key] = event[key]
+        if not data:
+            raise HubError(
+                "The image stopped part-way: the gateway closed the stream with no image.",
+                kind="stream",
+            )
+        return {**answer, "data": data}, request_id
 
     async def _speech(self, running: Running, body: dict[str, Any]) -> None:
         row = running.row

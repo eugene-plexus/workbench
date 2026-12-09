@@ -486,6 +486,40 @@ class Hub:
             raise HubError("The gateway's answer to the image request was not an object.")
         return answer, response.headers.get("x-request-id")
 
+    async def images_stream(
+        self, body: dict[str, Any], *, edit: bool
+    ) -> AsyncIterator[tuple[dict[str, Any], str | None]]:
+        """A streamed image request (row 67a-3): each event the gateway sends
+        (progress, partial renders, then one `completed` per image), with the
+        gateway's request id. Raises `HubError`, also for an `error` event."""
+        headers = await self._headers()
+        url = f"{self.gateway_url}/v1/images/{'edits' if edit else 'generations'}"
+        try:
+            async with self._http.stream("POST", url, json=body, headers=headers) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    raise refusal(
+                        response.status_code, _gateway_words(response), _gateway_param(response)
+                    )
+                request_id = response.headers.get("x-request-id")
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        event = json.loads(line[5:].strip())
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    if isinstance(event.get("error"), dict):
+                        words = str(event["error"].get("message") or "the image stopped part-way")
+                        raise HubError(
+                            f"The image stopped part-way: {words}", kind="stream", words=words
+                        )
+                    yield event, request_id
+        except httpx.HTTPError as exc:
+            raise self._unreachable(exc) from exc
+
     async def speech(self, body: dict[str, Any]) -> tuple[bytes, dict[str, str]]:
         """One spoken clip (P3a): its bytes, and the response's headers, which
         carry what served it (`x-eugene-plexus-*`). Raises `HubError`."""
