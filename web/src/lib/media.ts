@@ -35,6 +35,124 @@ export interface ImageModel extends ServedModel {
   minReferences: number;
   maxReferences: number | null;
   edits: boolean;
+  /** Whether the model streams (row 67a-3): progress and previews come only then. */
+  streaming?: boolean;
+  /** A local engine's own settings; null for a cloud model (no disclosure). */
+  local?: LocalImageOptions | null;
+}
+
+/** What a local engine takes beyond OpenAI's fields (row 67a-3), and its
+ * defaults, shown as placeholders: the defaults need no setting. */
+export interface LocalImageOptions {
+  defaults: {
+    negativePrompt: string | null;
+    steps: number | null;
+    cfg: number | null;
+    sampler: string | null;
+    scheduler: string | null;
+    strength: number | null;
+    width: number | null;
+    height: number | null;
+  };
+  samplers: string[] | null;
+  schedulers: string[] | null;
+  loras: boolean;
+  progress: boolean;
+  maxWidth: number | null;
+  maxHeight: number | null;
+}
+
+/** A local model's settings as asked; each left out takes the engine's default. */
+export interface LocalImageSettings {
+  negativePrompt?: string;
+  steps?: number;
+  cfg?: number;
+  seed?: number;
+  sampler?: string;
+  scheduler?: string;
+  strength?: number;
+}
+
+/** The disclosure's boxes, as typed: empty is the engine's default. */
+export interface LocalImageForm {
+  negativePrompt: string;
+  steps: string;
+  cfg: string;
+  seed: string;
+  sampler: string;
+  scheduler: string;
+  strength: string;
+}
+
+export const EMPTY_LOCAL: LocalImageForm = {
+  negativePrompt: "",
+  steps: "",
+  cfg: "",
+  seed: "",
+  sampler: "",
+  scheduler: "",
+  strength: "",
+};
+
+function wholeNumber(raw: string): number | undefined {
+  return /^-?\d+$/.test(raw.trim()) ? Number(raw.trim()) : undefined;
+}
+
+function realNumber(raw: string): number | undefined {
+  return raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined;
+}
+
+/** The settings to send from the disclosure's boxes: only what was typed. */
+export function localSettings(form: LocalImageForm): LocalImageSettings | undefined {
+  const out: LocalImageSettings = {};
+  if (form.negativePrompt.trim()) out.negativePrompt = form.negativePrompt.trim();
+  const steps = wholeNumber(form.steps);
+  if (steps !== undefined) out.steps = steps;
+  const cfg = realNumber(form.cfg);
+  if (cfg !== undefined) out.cfg = cfg;
+  const seed = wholeNumber(form.seed);
+  if (seed !== undefined) out.seed = seed;
+  if (form.sampler.trim()) out.sampler = form.sampler.trim();
+  if (form.scheduler.trim()) out.scheduler = form.scheduler.trim();
+  const strength = realNumber(form.strength);
+  if (strength !== undefined) out.strength = strength;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** The boxes again from settings kept with a result ("Edit and send"). */
+export function localForm(settings: LocalImageSettings | undefined): LocalImageForm {
+  const said = (v: number | undefined) => (v === undefined ? "" : String(v));
+  return {
+    negativePrompt: settings?.negativePrompt ?? "",
+    steps: said(settings?.steps),
+    cfg: said(settings?.cfg),
+    seed: said(settings?.seed),
+    sampler: settings?.sampler ?? "",
+    scheduler: settings?.scheduler ?? "",
+    strength: said(settings?.strength),
+  };
+}
+
+/** The engine's progress on a running result (row 67a-3), as the gateway says it. */
+export interface ImageProgress {
+  stage: string;
+  step?: number;
+  steps?: number;
+  unit?: string;
+  sampling_pass?: number;
+  elapsed_ms?: number;
+  queue_position?: number;
+}
+
+/** Progress in a few words: the stage, and the step out of how many. */
+export function progressWords(progress: ImageProgress): string {
+  if (progress.queue_position) return `Waiting: ${progress.queue_position} ahead`;
+  const words = progress.stage.replace(/_/g, " ");
+  const stage = words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : "Working";
+  if (progress.step != null && progress.steps) {
+    return `${stage}: step ${progress.step} of ${progress.steps}`;
+  }
+  return stage;
 }
 
 /** A speech model (slice 2). Voices null are the provider's to check. */
@@ -108,6 +226,9 @@ export interface ImageRequest {
   background?: string;
   outputFormat?: string;
   references?: string[];
+  /** A local model's own settings (row 67a-3), and whether to show progress. */
+  local?: LocalImageSettings;
+  progress?: boolean;
   /** A file brought in, rather than made; or the recording transcribed. */
   name?: string;
   /** Speech: what to say, in which voice and format. */
@@ -179,6 +300,7 @@ export interface MediaDraft {
 export type MediaEvent =
   | { type: "media"; item: MediaItem }
   | { type: "reload" }
+  | { type: "progress"; id: string; progress?: ImageProgress; preview?: string }
   | { type: "signed-out"; reason: string; message: string };
 
 /** Where the address points: `/media/<door>` or `/media/<door>/<id>`. */
@@ -359,6 +481,8 @@ export function imageBody(form: {
   background: string;
   outputFormat: string;
   references: string[];
+  local?: LocalImageForm;
+  progress?: boolean;
 }): ImageRequest {
   const body: ImageRequest = { model: form.model, prompt: form.prompt.trim() };
   if (form.size) body.size = form.size;
@@ -367,6 +491,9 @@ export function imageBody(form: {
   if (form.background.trim()) body.background = form.background.trim();
   if (form.outputFormat.trim()) body.outputFormat = form.outputFormat.trim();
   if (form.references.length) body.references = form.references;
+  const local = form.local ? localSettings(form.local) : undefined;
+  if (local) body.local = local;
+  if (form.progress) body.progress = true;
   return body;
 }
 
@@ -375,6 +502,7 @@ export function fieldOf(param: string | null | undefined): string | null {
   if (!param) return null;
   if (param === "output_format") return "outputFormat";
   if (param === "input_reference") return "firstFrame";
+  if (param.startsWith("x_eugene_plexus")) return "local";
   if (param.startsWith("image")) return "references";
   return param;
 }

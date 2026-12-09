@@ -119,6 +119,45 @@ def image_model(model: dict[str, Any]) -> dict[str, Any]:
         "minReferences": info.get("image_min_references") or 0,
         "maxReferences": info.get("image_max_references"),
         "edits": bool(info.get("image_edits")),
+        "streaming": bool(info.get("image_streaming")),
+        "local": _local_options(info.get("image_local")),
+    }
+
+
+#: A local engine's defaults, as the gateway names them and as the page does.
+_LOCAL_DEFAULTS = (
+    ("negative_prompt", "negativePrompt"),
+    ("steps", "steps"),
+    ("cfg", "cfg"),
+    ("sampler", "sampler"),
+    ("scheduler", "scheduler"),
+    ("strength", "strength"),
+    ("width", "width"),
+    ("height", "height"),
+)
+
+
+def _local_options(raw: Any) -> dict[str, Any] | None:
+    """Row 67a-3: what a local engine takes beyond OpenAI's fields, for the
+    Images screen's expert disclosure. None for a cloud model, which has no
+    disclosure; a list the engine did not give stays null, never invented."""
+    if not isinstance(raw, dict):
+        return None
+    given = raw.get("defaults")
+    defaults: dict[str, Any] = given if isinstance(given, dict) else {}
+
+    def names(key: str) -> list[str] | None:
+        value = raw.get(key)
+        return [v for v in value if isinstance(v, str)] if isinstance(value, list) else None
+
+    return {
+        "defaults": {mine: defaults.get(theirs) for theirs, mine in _LOCAL_DEFAULTS},
+        "samplers": names("samplers"),
+        "schedulers": names("schedulers"),
+        "loras": bool(raw.get("loras")),
+        "progress": bool(raw.get("progress")),
+        "maxWidth": raw.get("max_width"),
+        "maxHeight": raw.get("max_height"),
     }
 
 
@@ -307,6 +346,19 @@ async def stop_media(request: Request, media_id: str) -> Response:
 # --------------------------------------------------------------------------- #
 
 
+class LocalImageAsk(BaseModel):
+    """A local model's settings (row 67a-3), each optional: the engine's
+    default applies to any left out. The gateway checks them again."""
+
+    negativePrompt: str | None = Field(default=None, max_length=32_000)
+    steps: int | None = Field(default=None, ge=1, le=500)
+    cfg: float | None = Field(default=None, ge=0, le=100)
+    seed: int | None = Field(default=None, ge=-1, le=4_294_967_295)
+    sampler: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_+.-]{1,48}$")
+    scheduler: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_+.-]{1,48}$")
+    strength: float | None = Field(default=None, ge=0, le=1)
+
+
 class ImageAsk(BaseModel):
     model: str = Field(min_length=1, max_length=256)
     prompt: str = Field(min_length=1, max_length=32_000)
@@ -316,6 +368,31 @@ class ImageAsk(BaseModel):
     background: str | None = Field(default=None, min_length=1, max_length=32)
     outputFormat: str | None = Field(default=None, min_length=1, max_length=16)
     references: list[str] = Field(default_factory=list, max_length=16)
+    #: Row 67a-3: a local model's own settings (the expert disclosure).
+    local: LocalImageAsk | None = None
+    #: Stream the request, to show the engine's progress and a preview.
+    progress: bool = False
+
+
+#: The local settings as Workbench takes them, and as the gateway names them.
+_LOCAL_FIELDS = (
+    ("negativePrompt", "negative_prompt"),
+    ("steps", "steps"),
+    ("cfg", "cfg"),
+    ("seed", "seed"),
+    ("sampler", "sampler"),
+    ("scheduler", "scheduler"),
+    ("strength", "strength"),
+)
+
+
+def _gateway_image_settings(body: ImageAsk) -> dict[str, Any] | None:
+    """`x_eugene_plexus.image` for the gateway, or None when nothing is set."""
+    local = body.local.model_dump(exclude_none=True) if body.local is not None else {}
+    image = {theirs: local[mine] for mine, theirs in _LOCAL_FIELDS if mine in local}
+    if body.progress:
+        image["progress"] = True
+    return image or None
 
 
 async def _references(
@@ -362,6 +439,12 @@ async def make_images(request: Request, body: ImageAsk) -> dict[str, Any]:
     ):
         if value is not None:
             gateway[key] = value
+    if (image := _gateway_image_settings(body)) is not None:
+        gateway["x_eugene_plexus"] = {"image": image}
+    if body.progress:
+        # Progress comes only on a stream; two previews on the way.
+        gateway["stream"] = True
+        gateway["partial_images"] = 2
     row = MediaRow(
         id=new_id(),
         owner=person.sub,
