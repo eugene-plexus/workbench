@@ -48,6 +48,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -65,17 +67,31 @@ jobs:
         run: mypy src/
       - name: Pytest
         run: pytest -n auto
-      - name: Row 27a migration and past-chat sending acceptance (fakes)
-        run: python -m pytest -q tests/test_memory_backfill.py tests/test_memory_backfill_api.py
+      # Pytest already collects both memory_backfill files. Keep the five
+      # server mutations on main, manual runs and any uncertain or mixed diff.
+      - name: Check whether the branch only changes prose or page source
+        id: impact
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')
+        run: |
+          if base=$(git merge-base origin/main HEAD) &&
+             git diff --quiet --no-renames "$base" HEAD -- . \
+               ':(exclude,top)web/src/**' ':(exclude,top)README.md' ':(exclude,top)CONTRIBUTING.md'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Durable interaction acceptance detects broken guards
+        if: steps.impact.outputs.skip != 'true'
         run: python scripts/check-interactions-sabotage.py
       - name: MCP Apps acceptance detects broken guards
+        if: steps.impact.outputs.skip != 'true'
         run: python scripts/check-mcp-apps-sabotage.py
       - name: A2UI acceptance detects broken guards
+        if: steps.impact.outputs.skip != 'true'
         run: python scripts/check-a2ui-sabotage.py
       - name: AG-UI acceptance detects broken guards
+        if: steps.impact.outputs.skip != 'true'
         run: python scripts/check-agui-sabotage.py
       - name: Browser integration regressions detect broken guards
+        if: steps.impact.outputs.skip != 'true'
         run: python scripts/check-ui-backend-sabotage.py
 
   page:
