@@ -56,6 +56,9 @@ jobs:
           cache: pip
       - name: Install package + dev deps
         run: pip install -e ".[dev]"
+      # Match the specs fallback before running other project scripts.
+      - name: Pytest
+        run: pytest -n auto
       - name: Verify vendored platform integrity
         run: python scripts/check-vendored.py
 
@@ -65,8 +68,6 @@ jobs:
         run: ruff format --check .
       - name: Mypy
         run: mypy src/
-      - name: Pytest
-        run: pytest -n auto
       # Pytest already collects both memory_backfill files. Keep the five
       # server mutations on main, manual runs and any uncertain or mixed diff.
       - name: Check whether the branch only changes prose or page source
