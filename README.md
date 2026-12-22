@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> **This repository has been consolidated into the unified monorepo [`eugene-plexus/eugene-plexus`](https://github.com/eugene-plexus/eugene-plexus)** (now under [`packages/workbench/`](https://github.com/eugene-plexus/eugene-plexus/tree/main/packages/workbench)), with full commit history preserved.
+> All active development, issues, pull requests, and releases happen in **[`eugene-plexus/eugene-plexus`](https://github.com/eugene-plexus/eugene-plexus)**.
+
 # Workbench
 
 Eugene Plexus's own chat app. It lets you chat with the models your Eugene install serves, and search the web while you do. It signs people in with Eugene. One person can use it with Eugene's passphrase, or a small business can use it with an account for each person.
